@@ -79,3 +79,59 @@ def test_webhook_signature_verification(client: TestClient) -> None:
     )
     assert good.status_code == 200
     assert good.json() == {"received": True}
+
+
+def test_razorpay_checkout_verify_and_optional_plan_id(client: TestClient, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.database import SessionLocal
+    from app.models import Subscription, User
+    from sqlalchemy import select
+
+    # Setting only RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET (without RAZORPAY_PLAN_ID) must enable Razorpay mode
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_123456")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "test_secret_xyz")
+    monkeypatch.setenv("RAZORPAY_PLAN_ID", "")
+    get_settings.cache_clear()
+    assert get_settings().has_razorpay_keys is True
+
+    headers = _auth_header(client, email="rzp@example.com")
+    # Seed a pending razorpay subscription row to test /billing/verify signature validation
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == "rzp@example.com"))
+        assert user is not None
+        db.add(
+            Subscription(
+                user_id=user.id,
+                plan="pro",
+                razorpay_subscription_id="sub_test_999",
+                razorpay_plan_id="plan_auto_99",
+                status="created",
+                is_mock=False,
+            )
+        )
+        db.commit()
+
+    bad = client.post(
+        "/api/billing/verify",
+        json={
+            "razorpay_payment_id": "pay_test_111",
+            "razorpay_subscription_id": "sub_test_999",
+            "razorpay_signature": "invalid",
+        },
+        headers=headers,
+    )
+    assert bad.status_code == 400
+
+    valid_sig = hmac.new(b"test_secret_xyz", b"pay_test_111|sub_test_999", hashlib.sha256).hexdigest()
+    good = client.post(
+        "/api/billing/verify",
+        json={
+            "razorpay_payment_id": "pay_test_111",
+            "razorpay_subscription_id": "sub_test_999",
+            "razorpay_signature": valid_sig,
+        },
+        headers=headers,
+    )
+    assert good.status_code == 200
+    assert good.json()["plan"] == "pro"
+    assert good.json()["subscription_status"] == "active"

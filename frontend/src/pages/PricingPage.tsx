@@ -87,9 +87,21 @@ export function PricingPage() {
         description: "20 repositories/month & unlimited sandbox runs",
         prefill: { email: user.email, name: user.display_name },
         theme: { color: "#4f46e5" },
-        handler: async () => {
-          await loadBilling();
-          await refreshMe();
+        handler: async (response: {
+          razorpay_payment_id: string;
+          razorpay_subscription_id: string;
+          razorpay_signature: string;
+        }) => {
+          try {
+            const verified = await apiFetch<BillingMeResponse>("/billing/verify", {
+              method: "POST",
+              body: JSON.stringify(response),
+            });
+            setBilling(verified);
+            await refreshMe();
+          } catch (err) {
+            setError(err instanceof ApiError ? err.message : "Payment verification failed.");
+          }
         },
       });
       rzp.open();

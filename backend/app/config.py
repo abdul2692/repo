@@ -89,7 +89,6 @@ class Settings(BaseSettings):
         return bool(
             self.razorpay_key_id.strip()
             and self.razorpay_key_secret.strip()
-            and self.razorpay_plan_id.strip()
         )
 
 
