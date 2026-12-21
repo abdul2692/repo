@@ -165,10 +165,16 @@ class ReferenceResponse(BaseModel):
     reference_files: dict[str, str]
 
 
+class SubscribeRequest(BaseModel):
+    checkout_type: Literal["order", "subscription"] = "order"
+
+
 class SubscribeResponse(BaseModel):
     mode: Literal["razorpay", "mock"]
+    checkout_type: Literal["order", "subscription"] = "order"
     already_active: bool = False
     subscription_id: str
+    razorpay_order_id: str | None = None
     razorpay_subscription_id: str | None = None
     razorpay_key_id: str | None = None
     plan_id: str
@@ -182,7 +188,8 @@ class MockConfirmRequest(BaseModel):
 
 class RazorpayVerifyRequest(BaseModel):
     razorpay_payment_id: str = Field(min_length=1, max_length=128)
-    razorpay_subscription_id: str = Field(min_length=1, max_length=128)
+    razorpay_order_id: str | None = Field(default=None, max_length=128)
+    razorpay_subscription_id: str | None = Field(default=None, max_length=128)
     razorpay_signature: str = Field(min_length=1, max_length=256)
 
 

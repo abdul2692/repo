@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import razorpay
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from app.schemas import (
     BillingMeResponse,
     MockConfirmRequest,
     RazorpayVerifyRequest,
+    SubscribeRequest,
     SubscribeResponse,
 )
 
@@ -32,6 +34,8 @@ EVENT_STATUS_MAP = {
     "subscription.cancelled": "cancelled",
     "subscription.completed": "completed",
     "subscription.expired": "expired",
+    "payment.captured": "active",
+    "order.paid": "active",
 }
 
 PRO_AMOUNT_PAISE = 9900
@@ -77,14 +81,17 @@ def _resolve_pro_plan_id(client: razorpay.Client, settings: Settings) -> str:
 
 @router.post("/subscribe", response_model=SubscribeResponse)
 def subscribe(
+    payload: SubscribeRequest | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SubscribeResponse:
     settings = get_settings()
+    checkout_type = payload.checkout_type if payload else "order"
     active_sub = get_active_subscription(db, current_user.id)
     if active_sub:
         return SubscribeResponse(
             mode="mock" if active_sub.is_mock else "razorpay",
+            checkout_type=checkout_type,
             already_active=True,
             subscription_id=active_sub.id,
             razorpay_subscription_id=active_sub.razorpay_subscription_id,
@@ -106,6 +113,7 @@ def subscribe(
         db.refresh(sub)
         return SubscribeResponse(
             mode="mock",
+            checkout_type=checkout_type,
             already_active=False,
             subscription_id=sub.id,
             razorpay_subscription_id=None,
@@ -115,6 +123,46 @@ def subscribe(
 
     try:
         client = razorpay.Client(auth=(settings.razorpay_key_id.strip(), settings.razorpay_key_secret.strip()))
+
+        if checkout_type == "order":
+            # Orders API supports UPI (QR, GPay, PhonePe, Paytm, UPI ID) out of the box
+            # without requiring separate UPI Autopay mandate approval on the Razorpay MID.
+            order = client.order.create(
+                {
+                    "amount": PRO_AMOUNT_PAISE,
+                    "currency": PRO_CURRENCY,
+                    "receipt": f"rcpt_{uuid.uuid4().hex[:24]}",
+                    "notes": {"user_id": current_user.id, "email": current_user.email, "plan": "pro_99"},
+                }
+            )
+            order_id = order.get("id")
+            if not order_id:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Razorpay did not return an order ID.")
+
+            sub = Subscription(
+                user_id=current_user.id,
+                plan="pro",
+                razorpay_subscription_id=order_id,
+                razorpay_plan_id="order_pro_99",
+                status="created",
+                is_mock=False,
+            )
+            db.add(sub)
+            db.commit()
+            db.refresh(sub)
+            return SubscribeResponse(
+                mode="razorpay",
+                checkout_type="order",
+                already_active=False,
+                subscription_id=sub.id,
+                razorpay_order_id=order_id,
+                razorpay_subscription_id=None,
+                razorpay_key_id=settings.razorpay_key_id.strip(),
+                plan_id="order_pro_99",
+                amount_paise=PRO_AMOUNT_PAISE,
+                currency=PRO_CURRENCY,
+            )
+
         plan_id = _resolve_pro_plan_id(client, settings)
         remote = client.subscription.create(
             {
@@ -150,11 +198,15 @@ def subscribe(
 
     return SubscribeResponse(
         mode="razorpay",
+        checkout_type="subscription",
         already_active=False,
         subscription_id=sub.id,
+        razorpay_order_id=None,
         razorpay_subscription_id=rzp_sub_id,
         razorpay_key_id=settings.razorpay_key_id.strip(),
         plan_id=plan_id,
+        amount_paise=PRO_AMOUNT_PAISE,
+        currency=PRO_CURRENCY,
     )
 
 
@@ -168,24 +220,40 @@ def verify_razorpay_checkout(
     if not settings.has_razorpay_keys:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Razorpay is not configured.")
 
+    target_id = payload.razorpay_order_id or payload.razorpay_subscription_id
+    if not target_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing razorpay_order_id or razorpay_subscription_id.",
+        )
+
     sub = db.scalar(
         select(Subscription).where(
             Subscription.user_id == current_user.id,
-            Subscription.razorpay_subscription_id == payload.razorpay_subscription_id,
+            Subscription.razorpay_subscription_id == target_id,
         )
     )
     if not sub:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription record not found.")
 
     client = razorpay.Client(auth=(settings.razorpay_key_id.strip(), settings.razorpay_key_secret.strip()))
     try:
-        client.utility.verify_subscription_payment_signature(
-            {
-                "razorpay_payment_id": payload.razorpay_payment_id,
-                "razorpay_subscription_id": payload.razorpay_subscription_id,
-                "razorpay_signature": payload.razorpay_signature,
-            }
-        )
+        if payload.razorpay_order_id:
+            client.utility.verify_payment_signature(
+                {
+                    "razorpay_order_id": payload.razorpay_order_id,
+                    "razorpay_payment_id": payload.razorpay_payment_id,
+                    "razorpay_signature": payload.razorpay_signature,
+                }
+            )
+        else:
+            client.utility.verify_subscription_payment_signature(
+                {
+                    "razorpay_payment_id": payload.razorpay_payment_id,
+                    "razorpay_subscription_id": payload.razorpay_subscription_id,
+                    "razorpay_signature": payload.razorpay_signature,
+                }
+            )
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Razorpay payment signature.") from exc
 
@@ -255,22 +323,28 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)) -> d
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.") from exc
 
     event = str(payload.get("event", ""))
-    entity = payload.get("payload", {}).get("subscription", {}).get("entity", {})
-    rzp_sub_id = entity.get("id")
-    if not rzp_sub_id:
+    payload_data = payload.get("payload", {})
+    sub_entity = payload_data.get("subscription", {}).get("entity", {})
+    order_entity = payload_data.get("order", {}).get("entity", {})
+    payment_entity = payload_data.get("payment", {}).get("entity", {})
+
+    lookup_id = sub_entity.get("id") or order_entity.get("id") or payment_entity.get("order_id")
+    if not lookup_id:
         return {"received": True}
 
-    sub = db.scalar(select(Subscription).where(Subscription.razorpay_subscription_id == rzp_sub_id))
+    sub = db.scalar(select(Subscription).where(Subscription.razorpay_subscription_id == lookup_id))
     if not sub:
         return {"received": True}
 
-    new_status = entity.get("status") or EVENT_STATUS_MAP.get(event)
+    new_status = sub_entity.get("status") or EVENT_STATUS_MAP.get(event)
     if new_status:
         sub.status = str(new_status)
 
-    current_end = entity.get("current_end")
+    current_end = sub_entity.get("current_end")
     if isinstance(current_end, (int, float)) and current_end > 0:
         sub.current_end = datetime.fromtimestamp(current_end, tz=timezone.utc)
+    elif new_status == "active" and sub.current_end is None:
+        sub.current_end = datetime.now(timezone.utc) + timedelta(days=30)
 
     db.commit()
     return {"received": True}

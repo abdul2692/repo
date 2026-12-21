@@ -135,3 +135,44 @@ def test_razorpay_checkout_verify_and_optional_plan_id(client: TestClient, monke
     assert good.status_code == 200
     assert good.json()["plan"] == "pro"
     assert good.json()["subscription_status"] == "active"
+
+
+def test_razorpay_order_upi_checkout_verify(client: TestClient, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.database import SessionLocal
+    from app.models import Subscription, User
+    from sqlalchemy import select
+
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_123456")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "live_secret_abc")
+    get_settings.cache_clear()
+
+    headers = _auth_header(client, email="upi@example.com")
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == "upi@example.com"))
+        assert user is not None
+        db.add(
+            Subscription(
+                user_id=user.id,
+                plan="pro",
+                razorpay_subscription_id="order_upi_123",
+                razorpay_plan_id="order_pro_99",
+                status="created",
+                is_mock=False,
+            )
+        )
+        db.commit()
+
+    valid_sig = hmac.new(b"live_secret_abc", b"order_upi_123|pay_upi_456", hashlib.sha256).hexdigest()
+    good = client.post(
+        "/api/billing/verify",
+        json={
+            "razorpay_payment_id": "pay_upi_456",
+            "razorpay_order_id": "order_upi_123",
+            "razorpay_signature": valid_sig,
+        },
+        headers=headers,
+    )
+    assert good.status_code == 200
+    assert good.json()["plan"] == "pro"
+    assert good.json()["subscription_status"] == "active"

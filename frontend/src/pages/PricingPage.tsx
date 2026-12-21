@@ -76,20 +76,34 @@ export function PricingPage() {
       }
 
       const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay || !sub.razorpay_key_id || !sub.razorpay_subscription_id) {
+      if (!loaded || !window.Razorpay || !sub.razorpay_key_id || (!sub.razorpay_order_id && !sub.razorpay_subscription_id)) {
         throw new Error("Could not initialize Razorpay Checkout.");
       }
 
-      const rzp = new window.Razorpay({
+      const checkoutOptions: Record<string, unknown> = {
         key: sub.razorpay_key_id,
-        subscription_id: sub.razorpay_subscription_id,
         name: "RepoLearn Pro",
-        description: "20 repositories/month & unlimited sandbox runs",
+        description: "₹99/month — 20 repos/month & unlimited sandbox runs",
         prefill: { email: user.email, name: user.display_name },
         theme: { color: "#4f46e5" },
+        config: {
+          display: {
+            blocks: {
+              upi_block: {
+                name: "Pay via UPI (QR / GPay / PhonePe / Paytm)",
+                instruments: [{ method: "upi" }],
+              },
+            },
+            sequence: ["block.upi_block"],
+            preferences: {
+              show_default_blocks: true,
+            },
+          },
+        },
         handler: async (response: {
           razorpay_payment_id: string;
-          razorpay_subscription_id: string;
+          razorpay_order_id?: string;
+          razorpay_subscription_id?: string;
           razorpay_signature: string;
         }) => {
           try {
@@ -103,7 +117,17 @@ export function PricingPage() {
             setError(err instanceof ApiError ? err.message : "Payment verification failed.");
           }
         },
-      });
+      };
+
+      if (sub.razorpay_order_id) {
+        checkoutOptions.order_id = sub.razorpay_order_id;
+        checkoutOptions.amount = sub.amount_paise;
+        checkoutOptions.currency = sub.currency;
+      } else if (sub.razorpay_subscription_id) {
+        checkoutOptions.subscription_id = sub.razorpay_subscription_id;
+      }
+
+      const rzp = new window.Razorpay(checkoutOptions);
       rzp.open();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Checkout failed.");

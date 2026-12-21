@@ -118,8 +118,10 @@ export interface RunExerciseResponse {
 
 export interface SubscribeResponse {
   mode: "razorpay" | "mock";
+  checkout_type: "order" | "subscription";
   already_active: boolean;
   subscription_id: string;
+  razorpay_order_id: string | null;
   razorpay_subscription_id: string | null;
   razorpay_key_id: string | null;
   plan_id: string;
