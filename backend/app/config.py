@@ -49,11 +49,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def resolve_runtime_defaults(self) -> "Settings":
         if not self.database_url:
-            env_pg = (
-                os.environ.get("DATABASE_URL")
-                or os.environ.get("POSTGRES_URL")
-                or os.environ.get("POSTGRES_URL_NON_POOLING")
-            )
+            env_pg, _source = self._find_postgres_env()
             if env_pg:
                 self.database_url = env_pg
             elif os.environ.get("VERCEL"):
@@ -61,6 +57,46 @@ class Settings(BaseSettings):
             else:
                 self.database_url = "sqlite:///./repolearn.db"
         return self
+
+    @staticmethod
+    def _find_postgres_env() -> tuple[str, str]:
+        preferred_keys = (
+            "DATABASE_URL",
+            "POSTGRES_URL",
+            "POSTGRES_PRISMA_URL",
+            "POSTGRES_URL_NON_POOLING",
+            "DATABASE_URL_UNPOOLED",
+        )
+        for key in preferred_keys:
+            val = os.environ.get(key, "").strip()
+            if val:
+                return val, key
+
+        # Support Vercel Marketplace/Neon custom prefixes (e.g. NEON_DATABASE_URL).
+        prefixed = sorted(
+            k
+            for k in os.environ
+            if (k.endswith("_DATABASE_URL") or k.endswith("_POSTGRES_URL"))
+            and os.environ.get(k, "").strip()
+        )
+        for key in prefixed:
+            return os.environ[key].strip(), key
+
+        if os.environ.get("VERCEL"):
+            return "", "vercel_tmp_sqlite_fallback"
+        return "", "local_sqlite_fallback"
+
+    @property
+    def database_backend(self) -> str:
+        url = self.database_url.strip().strip('"').strip("'").lower()
+        return "postgres" if url.startswith(("postgres://", "postgresql://", "postgresql+")) else "sqlite"
+
+    @property
+    def database_env_source(self) -> str:
+        _val, source = self._find_postgres_env()
+        if source.endswith("_fallback") and self.database_url and not self.database_url.startswith("sqlite"):
+            return "DATABASE_URL"
+        return source
 
     @field_validator("runner")
     @classmethod

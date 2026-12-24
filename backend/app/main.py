@@ -2,16 +2,16 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.config import get_settings
-from app.database import Base, engine
+from app.database import engine, ensure_schema
 from app.routers import auth, billing, exercises, repos
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Ensure schema exists for quick local SQLite runs if Alembic wasn't invoked yet.
-    Base.metadata.create_all(bind=engine)
+    ensure_schema()
     yield
 
 
@@ -33,8 +33,21 @@ def create_app() -> FastAPI:
     app.include_router(billing.router, prefix="/api")
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, str | bool]:
+        settings = get_settings()
+        db_ok = False
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_ok = True
+        except Exception:
+            db_ok = False
+        return {
+            "status": "ok",
+            "database": settings.database_backend,
+            "database_source": settings.database_env_source,
+            "database_connected": db_ok,
+        }
 
     return app
 
