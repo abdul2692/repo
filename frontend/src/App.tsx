@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Navbar } from "./components/Navbar";
 import { ProtectedRoute } from "./components/ProtectedRoute";
@@ -73,6 +74,7 @@ export function App() {
             </main>
           </div>
         </BrowserRouter>
+        <Analytics />
       </AuthProvider>
     </ThemeProvider>
   );
