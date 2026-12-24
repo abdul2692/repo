@@ -1,5 +1,6 @@
 import { Analytics } from "@vercel/analytics/react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Navbar } from "./components/Navbar";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
@@ -13,11 +14,31 @@ import { QuestionsPage } from "./pages/QuestionsPage";
 import { RepoOverviewPage } from "./pages/RepoOverviewPage";
 import { SandboxPage } from "./pages/SandboxPage";
 
+const SITE_ORIGIN = "https://repo-six-gamma-77.vercel.app";
+
+function CanonicalTag() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const href = pathname === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${pathname}`;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "canonical";
+      document.head.appendChild(link);
+    }
+    link.href = href;
+  }, [pathname]);
+
+  return null;
+}
+
 export function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
+          <CanonicalTag />
           <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
             <Navbar />
             <main>
