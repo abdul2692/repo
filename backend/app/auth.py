@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import Subscription, UsageEvent, User
+from app.models import MockInterviewSession, Subscription, UsageEvent, User
 from app.schemas import UsageSummary
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -121,6 +121,33 @@ def get_active_subscription(db: Session, user_id: str) -> Subscription | None:
     return None
 
 
+def get_user_entitlements(plan: str) -> dict[str, bool]:
+    is_pro = plan == "pro"
+    return {
+        "interactive_architecture": is_pro,
+        "mock_interviews": is_pro,
+        "placement_mode": is_pro,
+        "codebase_audit": is_pro,
+        "pdf_export": is_pro,
+        "full_roadmap": is_pro,
+        "advanced_analytics": is_pro,
+        "deep_debug": is_pro,
+    }
+
+
+def require_pro_plan(db: Session, user_id: str, feature: str, message: str) -> None:
+    """Enforce Pro subscription server-side; raises HTTP 403 with PRO_REQUIRED code."""
+    if get_active_subscription(db, user_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "PRO_REQUIRED",
+                "feature": feature,
+                "message": message,
+            },
+        )
+
+
 def get_user_usage(db: Session, user_id: str) -> UsageSummary:
     settings = get_settings()
     now = datetime.now(timezone.utc)
@@ -146,12 +173,32 @@ def get_user_usage(db: Session, user_id: str) -> UsageSummary:
         )
     ) or 0
 
+    debug_runs_today = db.scalar(
+        select(func.count(UsageEvent.id)).where(
+            UsageEvent.user_id == user_id,
+            UsageEvent.event_type == "debug_run",
+            UsageEvent.created_at >= day_start,
+        )
+    ) or 0
+
+    mock_interviews_completed = db.scalar(
+        select(func.count(MockInterviewSession.id)).where(
+            MockInterviewSession.user_id == user_id,
+            MockInterviewSession.status == "completed",
+        )
+    ) or 0
+
     return UsageSummary(
         plan=plan,
         repos_this_month=int(repos_this_month),
         repos_limit=settings.pro_repos_per_month if plan == "pro" else settings.free_repos_per_month,
         sandbox_runs_today=int(sandbox_runs_today),
         sandbox_runs_limit=None if plan == "pro" else settings.free_sandbox_runs_per_day,
+        debug_runs_today=int(debug_runs_today),
+        debug_runs_limit=None if plan == "pro" else settings.free_debug_runs_per_day,
+        questions_limit_per_repo=None if plan == "pro" else settings.free_questions_per_repo,
+        mock_interviews_completed=int(mock_interviews_completed),
+        entitlements=get_user_entitlements(plan),
     )
 
 

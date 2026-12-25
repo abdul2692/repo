@@ -1,7 +1,9 @@
 import { ArrowLeft, ChevronDown, ChevronUp, FileCode2, HelpCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, apiFetch } from "../lib/api";
+import { ProGateBanner } from "../components/ProGateBanner";
+import { RepoSubnav } from "../components/RepoSubnav";
+import { ApiError, apiFetch, apiFetchWithHeaders } from "../lib/api";
 import type { Question, Repo } from "../types/api";
 
 const QUESTION_TYPES = ["All", "Conceptual", "Trade-off", "Debugging", "What if"] as const;
@@ -17,6 +19,8 @@ export function QuestionsPage() {
   const { id } = useParams<{ id: string }>();
   const [repo, setRepo] = useState<Repo | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [planLimited, setPlanLimited] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>("All");
   const [difficultyFilter, setDifficultyFilter] = useState<string>("All");
   const [openAnswers, setOpenAnswers] = useState<Record<string, boolean>>({});
@@ -35,13 +39,16 @@ export function QuestionsPage() {
         if (difficultyFilter !== "All") params.set("difficulty", difficultyFilter.toLowerCase());
         const qs = params.toString() ? `?${params.toString()}` : "";
 
-        const [repoData, questionsData] = await Promise.all([
+        const [repoData, questionsRes] = await Promise.all([
           apiFetch<Repo>(`/repos/${id}`),
-          apiFetch<Question[]>(`/repos/${id}/questions${qs}`),
+          apiFetchWithHeaders<Question[]>(`/repos/${id}/questions${qs}`),
         ]);
         if (!active) return;
         setRepo(repoData);
-        setQuestions(questionsData);
+        setQuestions(questionsRes.data);
+        const totalHdr = Number(questionsRes.headers.get("X-Total-Count") || questionsRes.data.length);
+        setTotalCount(Number.isFinite(totalHdr) ? totalHdr : questionsRes.data.length);
+        setPlanLimited(questionsRes.headers.get("X-Plan-Limited") === "true");
       } catch (err) {
         if (active) setError(err instanceof ApiError ? err.message : "Could not load questions.");
       } finally {
@@ -59,7 +66,7 @@ export function QuestionsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 animate-fade-in">
       <Link
         to={`/repos/${id}`}
         className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -67,6 +74,8 @@ export function QuestionsPage() {
         <ArrowLeft className="h-4 w-4" />
         Back to {repo?.title ?? "Repository"}
       </Link>
+
+      {id && <RepoSubnav repoId={id} />}
 
       <div className="mt-4 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
@@ -76,7 +85,7 @@ export function QuestionsPage() {
           </p>
         </div>
         <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
-          {questions.length} question{questions.length === 1 ? "" : "s"}
+          Showing {questions.length}{planLimited ? ` of ${totalCount}` : ""} question{questions.length === 1 ? "" : "s"}
         </span>
       </div>
 
@@ -202,6 +211,14 @@ export function QuestionsPage() {
               </div>
             );
           })}
+
+          {planLimited && (
+            <ProGateBanner
+              compact
+              title={`Free plan includes 5 interview questions per project (${totalCount - questions.length} more locked)`}
+              description="Upgrade to Pro for unlimited Q&A banks plus the interactive AI Mock Interviewer with live follow-ups and rubric scoring."
+            />
+          )}
         </div>
       )}
     </div>

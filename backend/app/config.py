@@ -33,11 +33,18 @@ class Settings(BaseSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_plan_id: str = ""
+    razorpay_plan_id_yearly: str = ""
     razorpay_webhook_secret: str = ""
+    allow_mock_billing: bool = False
 
     free_repos_per_month: int = 2
-    pro_repos_per_month: int = 20
+    pro_repos_per_month: int = 30
+    free_questions_per_repo: int = 5
     free_sandbox_runs_per_day: int = 20
+    free_debug_runs_per_day: int = 3
+
+    pro_monthly_amount_paise: int = 14900
+    pro_yearly_amount_paise: int = 99900
 
     max_repo_size_bytes: int = 50 * 1024 * 1024
     max_repo_files: int = 300
@@ -126,6 +133,14 @@ class Settings(BaseSettings):
             self.razorpay_key_id.strip()
             and self.razorpay_key_secret.strip()
         )
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() == "production" or bool(os.environ.get("VERCEL"))
+
+    @property
+    def mock_billing_enabled(self) -> bool:
+        return bool(self.allow_mock_billing and not self.has_razorpay_keys and not self.is_production)
 
 
 @lru_cache

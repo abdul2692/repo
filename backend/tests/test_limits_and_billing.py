@@ -16,10 +16,13 @@ def _auth_header(client: TestClient, email: str = "learner@example.com") -> dict
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def test_sample_repo_flow_limits_and_mock_billing(client: TestClient) -> None:
+def test_sample_repo_flow_limits_and_pro_entitlements(client: TestClient, monkeypatch) -> None:
+    from app.config import get_settings
+
+    # Ensure mock billing is disabled by default so real payments can never be simulated
     headers = _auth_header(client)
 
-    # Create sample repo #1 and #2 (free limit = 2/month)
+    # Create sample repo #1 (free limit = 2/month)
     r1 = client.post("/api/repos", json={"source_url": "demo:express-notes-api"}, headers=headers)
     assert r1.status_code == 201, r1.text
     repo_id = r1.json()["id"]
@@ -36,6 +39,23 @@ def test_sample_repo_flow_limits_and_mock_billing(client: TestClient) -> None:
     exercise_id = rate_limiter["exercise_id"]
     assert exercise_id is not None
 
+    # Free users are capped at 5 interview questions per project server-side
+    q_res = client.get(f"/api/repos/{repo_id}/questions", headers=headers)
+    assert q_res.status_code == 200
+    assert len(q_res.json()) == 5
+    assert q_res.headers.get("X-Plan-Limited") == "true"
+
+    # Pro-only endpoints must be enforced server-side with 403 PRO_REQUIRED
+    for blocked_url in (
+        f"/api/repos/{repo_id}/audit",
+        f"/api/repos/{repo_id}/audit/pdf",
+        f"/api/repos/{repo_id}/placement",
+        f"/api/repos/{repo_id}/mock-interviews",
+    ):
+        res = client.get(blocked_url, headers=headers)
+        assert res.status_code == 403, f"Expected 403 for {blocked_url}, got {res.status_code}"
+        assert res.json()["detail"]["code"] == "PRO_REQUIRED"
+
     # Reference solution must be blocked before passing all steps
     ref_blocked = client.get(f"/api/exercises/{exercise_id}/reference", headers=headers)
     assert ref_blocked.status_code == 403
@@ -46,10 +66,19 @@ def test_sample_repo_flow_limits_and_mock_billing(client: TestClient) -> None:
     r3 = client.post("/api/repos", json={"source_url": "demo:express-notes-api"}, headers=headers)
     assert r3.status_code == 429
 
-    # Mock billing upgrade unlocks Pro (20 repos/month)
-    sub_res = client.post("/api/billing/subscribe", headers=headers)
+    # Without Razorpay keys and without ALLOW_MOCK_BILLING, subscribe returns 503 (no fake payment!)
+    sub_disabled = client.post("/api/billing/subscribe", headers=headers)
+    assert sub_disabled.status_code == 503
+
+    # With explicit local ALLOW_MOCK_BILLING=true in non-production test env, verify Pro unlocks everything
+    monkeypatch.setenv("ALLOW_MOCK_BILLING", "true")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    get_settings.cache_clear()
+
+    sub_res = client.post("/api/billing/subscribe", json={"billing_interval": "yearly"}, headers=headers)
     assert sub_res.status_code == 200
     assert sub_res.json()["mode"] == "mock"
+    assert sub_res.json()["amount_paise"] == 99900
     confirm_res = client.post(
         "/api/billing/mock-confirm",
         json={"subscription_id": sub_res.json()["subscription_id"]},
@@ -57,9 +86,25 @@ def test_sample_repo_flow_limits_and_mock_billing(client: TestClient) -> None:
     )
     assert confirm_res.status_code == 200
     assert confirm_res.json()["plan"] == "pro"
+    assert confirm_res.json()["billing_interval"] == "yearly"
 
+    # Pro unlocks 30 repos/month, all questions, architecture map, audit PDF, mock interviews, placement
     r3_pro = client.post("/api/repos", json={"source_url": "demo:express-notes-api"}, headers=headers)
     assert r3_pro.status_code == 201
+    assert len(client.get(f"/api/repos/{repo_id}/questions", headers=headers).json()) == 6
+    arch_res = client.get(f"/api/repos/{repo_id}/architecture-map", headers=headers)
+    assert arch_res.status_code == 200 and arch_res.json()["is_locked"] is False
+    pdf_res = client.get(f"/api/repos/{repo_id}/audit/pdf", headers=headers)
+    assert pdf_res.status_code == 200 and pdf_res.content.startswith(b"%PDF-")
+    mock_res = client.post(
+        f"/api/repos/{repo_id}/mock-interviews",
+        json={"difficulty": "medium", "focus": "mixed", "question_count": 3},
+        headers=headers,
+    )
+    assert mock_res.status_code == 201
+    place_res = client.get(f"/api/repos/{repo_id}/placement", headers=headers)
+    assert place_res.status_code == 200
+    assert place_res.json()["readiness_score"] >= 0
 
 
 def test_webhook_signature_verification(client: TestClient) -> None:

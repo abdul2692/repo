@@ -1,4 +1,16 @@
-import { AlertCircle, ArrowRight, FolderGit2, Loader2, Play, Trash2, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  BarChart3,
+  Bug,
+  FolderGit2,
+  GitBranch,
+  Loader2,
+  MessageSquareCode,
+  Play,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -128,6 +140,53 @@ export function DashboardPage() {
             )}
           </div>
         )}
+      </div>
+
+      {/* Quick workspace shortcuts */}
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        <Link
+          to="/debug"
+          className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:border-brand-600/40 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-600/20 dark:text-indigo-300">
+            <Bug className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-sm font-bold text-slate-900 dark:text-white">AI Debugging Mentor</p>
+            <p className="text-xs text-slate-500">
+              {usage?.debug_runs_today ?? 0}
+              {usage?.debug_runs_limit !== null && usage?.debug_runs_limit !== undefined ? `/${usage.debug_runs_limit}` : ""} runs today
+            </p>
+          </div>
+        </Link>
+
+        <Link
+          to="/analytics"
+          className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:border-brand-600/40 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-600/20 dark:text-indigo-300">
+            <BarChart3 className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-sm font-bold text-slate-900 dark:text-white">Developer Analytics</p>
+            <p className="text-xs text-slate-500">{usage?.mock_interviews_completed ?? 0} mock interviews done</p>
+          </div>
+        </Link>
+
+        <Link
+          to="/pricing"
+          className="flex items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-brand-50/50 p-3.5 shadow-sm transition hover:border-brand-600/60 dark:border-indigo-900/60 dark:bg-brand-600/10"
+        >
+          <div>
+            <p className="text-sm font-bold text-brand-700 dark:text-indigo-300">
+              {usage?.plan === "pro" ? "Pro Plan Active" : "Upgrade to Pro"}
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {usage?.plan === "pro" ? "30 repos/mo & all AI tools" : "₹149/mo or ₹999/yr (Save 44%)"}
+            </p>
+          </div>
+          <ArrowRight className="h-4 w-4 text-brand-600 dark:text-indigo-400" />
+        </Link>
       </div>
 
       {/* Add repository card */}
@@ -268,7 +327,7 @@ export function DashboardPage() {
                   </div>
 
                   <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {repo.languages.map((lang) => (
                         <span
                           key={lang}
@@ -277,6 +336,26 @@ export function DashboardPage() {
                           {lang}
                         </span>
                       ))}
+                      {repo.status === "ready" && (
+                        <>
+                          <Link
+                            to={`/repos/${repo.id}/architecture`}
+                            title="Interactive Architecture Map"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:border-brand-600/40 hover:text-brand-600 dark:border-slate-700 dark:text-slate-300"
+                          >
+                            <GitBranch className="h-3 w-3" />
+                            Map
+                          </Link>
+                          <Link
+                            to={`/repos/${repo.id}/interview`}
+                            title="AI Mock Interview"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:border-brand-600/40 hover:text-brand-600 dark:border-slate-700 dark:text-slate-300"
+                          >
+                            <MessageSquareCode className="h-3 w-3" />
+                            Interview
+                          </Link>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">

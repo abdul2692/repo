@@ -8,12 +8,13 @@ from sqlalchemy import select
 
 import app.database as db_module
 from app.config import get_settings
-from app.models import Exercise, Feature, Question, Repo, Step
+from app.models import Exercise, Feature, Question, Repo, RepoInsight, Step
 from app.pipeline.analyzer import analyze_repository_with_claude
 from app.pipeline.exercises import generate_exercise_for_feature
 from app.pipeline.ingest import clone_github_repo, extract_zip_repo
 from app.pipeline.parser import parse_repository
 from app.pipeline.questions import generate_questions_for_feature
+from app.pipeline.static_analysis import analyze_static_repository, ensure_repo_insight
 from app.pipeline.validator import validate_questions_with_claude
 from app.pipeline.verifier import verify_exercise_against_reference
 from app.runner.factory import get_runner
@@ -70,6 +71,7 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
                 if repo:
                     override = None if source_url == "demo:express-notes-api" else title
                     populate_sample_repo(db, repo, title_override=override)
+                    ensure_repo_insight(db, repo)
             return
 
         # 1. Ingest (clone or unzip)
@@ -89,9 +91,24 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
                 max_single_file_bytes=settings.max_single_file_bytes,
             )
 
-        # 2. Parse & chunk
+        # 2. Parse & chunk + deterministic static analysis (real imports, routes, DB models, deps, audit)
         _update_repo_stage(repo_id, "parsing", "Parsing functions and classes")
         parsed = parse_repository(ingested.root, ingested.source_files)
+        static_data = analyze_static_repository(ingested.root, ingested.source_files, parsed.languages)
+
+        with db_module.SessionLocal() as db:
+            existing_insight = db.scalar(select(RepoInsight).where(RepoInsight.repo_id == repo_id))
+            if existing_insight:
+                existing_insight.architecture_graph = static_data["architecture_graph"]
+                existing_insight.file_metrics = static_data["file_metrics"]
+                existing_insight.api_routes = static_data["api_routes"]
+                existing_insight.db_entities = static_data["db_entities"]
+                existing_insight.dependencies = static_data["dependencies"]
+                existing_insight.audit_snapshot = static_data["audit_snapshot"]
+                existing_insight.source_digest = static_data["source_digest"]
+            else:
+                db.add(RepoInsight(repo_id=repo_id, **static_data))
+            db.commit()
 
         client = Anthropic(api_key=settings.anthropic_api_key)
 

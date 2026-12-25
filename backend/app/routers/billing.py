@@ -1,3 +1,4 @@
+"""Billing router with configurable Razorpay Monthly (₹149) & Yearly (₹999) plans."""
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +19,7 @@ from app.models import Subscription, User
 from app.schemas import (
     BillingMeResponse,
     MockConfirmRequest,
+    PlanPricingItem,
     RazorpayVerifyRequest,
     SubscribeRequest,
     SubscribeResponse,
@@ -38,38 +40,90 @@ EVENT_STATUS_MAP = {
     "order.paid": "active",
 }
 
-PRO_AMOUNT_PAISE = 9900
 PRO_CURRENCY = "INR"
-PRO_PLAN_NAME = "RepoLearn Pro"
 
 
-def _resolve_pro_plan_id(client: razorpay.Client, settings: Settings) -> str:
-    """Use RAZORPAY_PLAN_ID if configured, otherwise reuse or create a ₹99/mo plan in Razorpay."""
-    configured = settings.razorpay_plan_id.strip()
+def _plan_spec(settings: Settings, interval: str) -> tuple[int, int, str, str]:
+    """Return (amount_paise, duration_days, plan_name, configured_plan_id)."""
+    if interval == "yearly":
+        return (
+            settings.pro_yearly_amount_paise,
+            365,
+            "RepoLearn Pro Yearly",
+            settings.razorpay_plan_id_yearly.strip(),
+        )
+    return (
+        settings.pro_monthly_amount_paise,
+        30,
+        "RepoLearn Pro Monthly",
+        settings.razorpay_plan_id.strip(),
+    )
+
+
+def _pricing_catalog(settings: Settings) -> list[PlanPricingItem]:
+    return [
+        PlanPricingItem(
+            id="free",
+            name="Free",
+            price_inr=0,
+            amount_paise=0,
+            interval="month",
+            repos_per_month=settings.free_repos_per_month,
+            description="Real starter value: summaries, feature detection, 5 Q&As/project & basic debugging.",
+        ),
+        PlanPricingItem(
+            id="pro_monthly",
+            name="Pro Monthly",
+            price_inr=settings.pro_monthly_amount_paise // 100,
+            amount_paise=settings.pro_monthly_amount_paise,
+            interval="month",
+            repos_per_month=settings.pro_repos_per_month,
+            description="Full AI interview prep, architecture maps, audits, PDF reports, roadmaps & analytics.",
+            badge="Flexible",
+        ),
+        PlanPricingItem(
+            id="pro_yearly",
+            name="Pro Yearly",
+            price_inr=settings.pro_yearly_amount_paise // 100,
+            amount_paise=settings.pro_yearly_amount_paise,
+            interval="year",
+            repos_per_month=settings.pro_repos_per_month,
+            description="Everything in Pro at 44% savings vs monthly billing for placement season.",
+            badge="Save 44%",
+        ),
+    ]
+
+
+def _resolve_pro_plan_id(client: razorpay.Client, settings: Settings, billing_interval: str) -> str:
+    amount_paise, _days, plan_name, configured = _plan_spec(settings, billing_interval)
     if configured:
         return configured
 
+    period = "yearly" if billing_interval == "yearly" else "monthly"
     existing = client.plan.all({"count": 50})
     for item in existing.get("items", []):
         plan_item = item.get("item", {})
         if (
-            item.get("period") == "monthly"
+            item.get("period") == period
             and int(item.get("interval", 0)) == 1
-            and int(plan_item.get("amount", 0)) == PRO_AMOUNT_PAISE
+            and int(plan_item.get("amount", 0)) == amount_paise
             and plan_item.get("currency") == PRO_CURRENCY
-            and plan_item.get("name") == PRO_PLAN_NAME
+            and plan_item.get("name") == plan_name
         ):
             return str(item["id"])
 
     created = client.plan.create(
         {
-            "period": "monthly",
+            "period": period,
             "interval": 1,
             "item": {
-                "name": PRO_PLAN_NAME,
-                "amount": PRO_AMOUNT_PAISE,
+                "name": plan_name,
+                "amount": amount_paise,
                 "currency": PRO_CURRENCY,
-                "description": "20 analyzed repositories/month and unlimited sandbox runs",
+                "description": (
+                    f"{settings.pro_repos_per_month} analyzed repositories/month, AI mock interviews, "
+                    "Project-to-Placement Mode, codebase audits & PDF exports"
+                ),
             },
         }
     )
@@ -87,24 +141,40 @@ def subscribe(
 ) -> SubscribeResponse:
     settings = get_settings()
     checkout_type = payload.checkout_type if payload else "order"
+    billing_interval = payload.billing_interval if payload else "monthly"
+    amount_paise, _days, _plan_name, _configured = _plan_spec(settings, billing_interval)
+
     active_sub = get_active_subscription(db, current_user.id)
     if active_sub:
         return SubscribeResponse(
             mode="mock" if active_sub.is_mock else "razorpay",
             checkout_type=checkout_type,
+            billing_interval="yearly" if active_sub.billing_interval == "yearly" else "monthly",
             already_active=True,
             subscription_id=active_sub.id,
             razorpay_subscription_id=active_sub.razorpay_subscription_id,
             razorpay_key_id=settings.razorpay_key_id or None,
             plan_id=active_sub.razorpay_plan_id,
+            amount_paise=active_sub.amount_paise or amount_paise,
+            currency=PRO_CURRENCY,
         )
 
     if not settings.has_razorpay_keys:
+        if not settings.mock_billing_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Payment gateway is not configured yet. Set RAZORPAY_KEY_ID and "
+                    "RAZORPAY_KEY_SECRET in your server environment to enable live Pro checkout."
+                ),
+            )
         sub = Subscription(
             user_id=current_user.id,
             plan="pro",
+            billing_interval=billing_interval,
+            amount_paise=amount_paise,
             razorpay_subscription_id=None,
-            razorpay_plan_id="plan_mock_pro_99",
+            razorpay_plan_id=f"mock_pro_{billing_interval}",
             status="created",
             is_mock=True,
         )
@@ -114,25 +184,30 @@ def subscribe(
         return SubscribeResponse(
             mode="mock",
             checkout_type=checkout_type,
+            billing_interval=billing_interval,
             already_active=False,
             subscription_id=sub.id,
             razorpay_subscription_id=None,
             razorpay_key_id=None,
             plan_id=sub.razorpay_plan_id,
+            amount_paise=amount_paise,
+            currency=PRO_CURRENCY,
         )
 
     try:
         client = razorpay.Client(auth=(settings.razorpay_key_id.strip(), settings.razorpay_key_secret.strip()))
 
         if checkout_type == "order":
-            # Orders API supports UPI (QR, GPay, PhonePe, Paytm, UPI ID) out of the box
-            # without requiring separate UPI Autopay mandate approval on the Razorpay MID.
             order = client.order.create(
                 {
-                    "amount": PRO_AMOUNT_PAISE,
+                    "amount": amount_paise,
                     "currency": PRO_CURRENCY,
                     "receipt": f"rcpt_{uuid.uuid4().hex[:24]}",
-                    "notes": {"user_id": current_user.id, "email": current_user.email, "plan": "pro_99"},
+                    "notes": {
+                        "user_id": current_user.id,
+                        "email": current_user.email,
+                        "plan": f"pro_{billing_interval}",
+                    },
                 }
             )
             order_id = order.get("id")
@@ -142,8 +217,10 @@ def subscribe(
             sub = Subscription(
                 user_id=current_user.id,
                 plan="pro",
+                billing_interval=billing_interval,
+                amount_paise=amount_paise,
                 razorpay_subscription_id=order_id,
-                razorpay_plan_id="order_pro_99",
+                razorpay_plan_id=f"order_pro_{billing_interval}",
                 status="created",
                 is_mock=False,
             )
@@ -153,23 +230,25 @@ def subscribe(
             return SubscribeResponse(
                 mode="razorpay",
                 checkout_type="order",
+                billing_interval=billing_interval,
                 already_active=False,
                 subscription_id=sub.id,
                 razorpay_order_id=order_id,
                 razorpay_subscription_id=None,
                 razorpay_key_id=settings.razorpay_key_id.strip(),
-                plan_id="order_pro_99",
-                amount_paise=PRO_AMOUNT_PAISE,
+                plan_id=sub.razorpay_plan_id,
+                amount_paise=amount_paise,
                 currency=PRO_CURRENCY,
             )
 
-        plan_id = _resolve_pro_plan_id(client, settings)
+        plan_id = _resolve_pro_plan_id(client, settings, billing_interval)
+        total_count = 10 if billing_interval == "yearly" else 120
         remote = client.subscription.create(
             {
                 "plan_id": plan_id,
-                "total_count": 120,
+                "total_count": total_count,
                 "customer_notify": 1,
-                "notes": {"user_id": current_user.id, "email": current_user.email},
+                "notes": {"user_id": current_user.id, "email": current_user.email, "interval": billing_interval},
             }
         )
     except HTTPException:
@@ -187,6 +266,8 @@ def subscribe(
     sub = Subscription(
         user_id=current_user.id,
         plan="pro",
+        billing_interval=billing_interval,
+        amount_paise=amount_paise,
         razorpay_subscription_id=rzp_sub_id,
         razorpay_plan_id=plan_id,
         status=remote.get("status", "created"),
@@ -199,13 +280,14 @@ def subscribe(
     return SubscribeResponse(
         mode="razorpay",
         checkout_type="subscription",
+        billing_interval=billing_interval,
         already_active=False,
         subscription_id=sub.id,
         razorpay_order_id=None,
         razorpay_subscription_id=rzp_sub_id,
         razorpay_key_id=settings.razorpay_key_id.strip(),
         plan_id=plan_id,
-        amount_paise=PRO_AMOUNT_PAISE,
+        amount_paise=amount_paise,
         currency=PRO_CURRENCY,
     )
 
@@ -257,8 +339,9 @@ def verify_razorpay_checkout(
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Razorpay payment signature.") from exc
 
+    _amount, duration_days, _name, _pid = _plan_spec(settings, sub.billing_interval)
     sub.status = "active"
-    sub.current_end = datetime.now(timezone.utc) + timedelta(days=30)
+    sub.current_end = datetime.now(timezone.utc) + timedelta(days=duration_days)
     db.commit()
 
     return billing_me(current_user=current_user, db=db)
@@ -271,10 +354,10 @@ def confirm_mock_subscription(
     db: Session = Depends(get_db),
 ) -> BillingMeResponse:
     settings = get_settings()
-    if settings.has_razorpay_keys:
+    if settings.has_razorpay_keys or not settings.mock_billing_enabled:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mock checkout is disabled when live/test Razorpay keys are configured.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Simulated payments are disabled. Configure Razorpay keys to accept real Pro payments.",
         )
 
     sub = db.scalar(
@@ -285,12 +368,26 @@ def confirm_mock_subscription(
         )
     )
     if not sub:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mock subscription not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local sandbox subscription not found.")
 
+    _amount, duration_days, _name, _pid = _plan_spec(settings, sub.billing_interval)
     sub.status = "active"
-    sub.current_end = datetime.now(timezone.utc) + timedelta(days=30)
+    sub.current_end = datetime.now(timezone.utc) + timedelta(days=duration_days)
     db.commit()
 
+    return billing_me(current_user=current_user, db=db)
+
+
+@router.post("/cancel", response_model=BillingMeResponse)
+def cancel_subscription(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BillingMeResponse:
+    active_sub = get_active_subscription(db, current_user.id)
+    if not active_sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active Pro subscription found.")
+    active_sub.status = "cancelled"
+    db.commit()
     return billing_me(current_user=current_user, db=db)
 
 
@@ -344,7 +441,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)) -> d
     if isinstance(current_end, (int, float)) and current_end > 0:
         sub.current_end = datetime.fromtimestamp(current_end, tz=timezone.utc)
     elif new_status == "active" and sub.current_end is None:
-        sub.current_end = datetime.now(timezone.utc) + timedelta(days=30)
+        _amount, duration_days, _name, _pid = _plan_spec(settings, sub.billing_interval)
+        sub.current_end = datetime.now(timezone.utc) + timedelta(days=duration_days)
 
     db.commit()
     return {"received": True}
@@ -362,11 +460,16 @@ def billing_me(
         .where(Subscription.user_id == current_user.id)
         .order_by(Subscription.created_at.desc())
     )
+    active_sub = get_active_subscription(db, current_user.id)
     return BillingMeResponse(
         plan=usage.plan,
+        billing_interval=active_sub.billing_interval if active_sub else "free",
         subscription_status=latest_sub.status if latest_sub else "none",
         current_end=latest_sub.current_end if latest_sub else None,
-        is_mock=bool(latest_sub.is_mock) if latest_sub else not settings.has_razorpay_keys,
+        is_mock=bool(latest_sub.is_mock) if latest_sub else False,
         razorpay_configured=settings.has_razorpay_keys,
+        payments_enabled=settings.has_razorpay_keys,
+        mock_billing_enabled=settings.mock_billing_enabled,
+        plans=_pricing_catalog(settings),
         usage=usage,
     )

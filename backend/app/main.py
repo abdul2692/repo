@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.database import engine, ensure_schema
-from app.routers import auth, billing, exercises, repos
+from app.routers import auth, billing, exercises, platform, repos
 
 
 @asynccontextmanager
@@ -17,7 +17,7 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
 
     app.add_middleware(
         CORSMiddleware,
@@ -25,12 +25,14 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Razorpay-Signature"],
+        expose_headers=["X-Total-Count", "X-Question-Limit", "X-Plan-Limited", "Content-Disposition"],
     )
 
     app.include_router(auth.router, prefix="/api")
     app.include_router(repos.router, prefix="/api")
     app.include_router(exercises.router, prefix="/api")
     app.include_router(billing.router, prefix="/api")
+    app.include_router(platform.router, prefix="/api")
 
     @app.get("/api/health")
     def health() -> dict[str, str | bool]:

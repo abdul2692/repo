@@ -3,15 +3,23 @@ import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Navbar } from "./components/Navbar";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { UpgradeModal } from "./components/UpgradeModal";
 import { AuthProvider } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { AnalyzeProgressPage } from "./pages/AnalyzeProgressPage";
+import { ArchitectureMapPage } from "./pages/ArchitectureMapPage";
 import { AuthPage } from "./pages/AuthPage";
+import { CodebaseAuditPage } from "./pages/CodebaseAuditPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DebugMentorPage } from "./pages/DebugMentorPage";
 import { LandingPage } from "./pages/LandingPage";
+import { MockInterviewPage } from "./pages/MockInterviewPage";
+import { PlacementModePage } from "./pages/PlacementModePage";
 import { PricingPage } from "./pages/PricingPage";
 import { QuestionsPage } from "./pages/QuestionsPage";
 import { RepoOverviewPage } from "./pages/RepoOverviewPage";
+import { RoadmapPage } from "./pages/RoadmapPage";
 import { SandboxPage } from "./pages/SandboxPage";
 
 const SITE_ORIGIN = "https://repo-six-gamma-77.vercel.app";
@@ -59,6 +67,22 @@ export function App() {
                   }
                 />
                 <Route
+                  path="/debug"
+                  element={
+                    <ProtectedRoute>
+                      <DebugMentorPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/analytics"
+                  element={
+                    <ProtectedRoute>
+                      <AnalyticsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="/repos/:id/progress"
                   element={
                     <ProtectedRoute>
@@ -71,6 +95,46 @@ export function App() {
                   element={
                     <ProtectedRoute>
                       <RepoOverviewPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/repos/:id/architecture"
+                  element={
+                    <ProtectedRoute>
+                      <ArchitectureMapPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/repos/:id/interview"
+                  element={
+                    <ProtectedRoute>
+                      <MockInterviewPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/repos/:id/placement"
+                  element={
+                    <ProtectedRoute>
+                      <PlacementModePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/repos/:id/audit"
+                  element={
+                    <ProtectedRoute>
+                      <CodebaseAuditPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/repos/:id/roadmap"
+                  element={
+                    <ProtectedRoute>
+                      <RoadmapPage />
                     </ProtectedRoute>
                   }
                 />
@@ -93,6 +157,7 @@ export function App() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </main>
+            <UpgradeModal />
           </div>
         </BrowserRouter>
         <Analytics />

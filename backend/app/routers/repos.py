@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -40,7 +40,7 @@ async def create_repo(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
                 f"Monthly repository limit reached ({usage.repos_limit} per month on the "
-                f"{usage.plan.title()} plan). Upgrade to Pro for 20 repositories/month."
+                f"{usage.plan.title()} plan). Upgrade to Pro for {settings.pro_repos_per_month} repositories/month."
             ),
         )
 
@@ -199,12 +199,15 @@ def get_repo_features(
 @router.get("/{repo_id}/questions", response_model=list[QuestionOut])
 def get_repo_questions(
     repo_id: str,
+    response: Response,
     question_type: str | None = Query(default=None, alias="type"),
     difficulty: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[QuestionOut]:
     repo = _get_owned_repo(db, repo_id, current_user.id)
+    usage = get_user_usage(db, current_user.id)
+
     stmt = select(Question).where(
         Question.repo_id == repo.id,
         Question.validation_score >= 0.6,
@@ -216,4 +219,13 @@ def get_repo_questions(
     stmt = stmt.order_by(Question.created_at.asc())
 
     rows = db.scalars(stmt).all()
+    total_count = len(rows)
+    limit = usage.questions_limit_per_repo
+    plan_limited = limit is not None and total_count > limit
+    if limit is not None:
+        rows = rows[:limit]
+
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Question-Limit"] = "" if limit is None else str(limit)
+    response.headers["X-Plan-Limited"] = "true" if plan_limited else "false"
     return [QuestionOut.model_validate(q) for q in rows]

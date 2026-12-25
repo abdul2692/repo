@@ -2,7 +2,7 @@ import os
 import threading
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -55,11 +55,33 @@ _schema_lock = threading.Lock()
 _schema_initialized = False
 
 
+def _ensure_subscription_columns(target_engine: Engine) -> None:
+    """Safely add new columns to existing deployments without dropping data."""
+    try:
+        inspector = inspect(target_engine)
+        if "subscriptions" not in inspector.get_table_names():
+            return
+        existing = {col["name"] for col in inspector.get_columns("subscriptions")}
+        with target_engine.begin() as conn:
+            if "billing_interval" not in existing:
+                conn.execute(
+                    text("ALTER TABLE subscriptions ADD COLUMN billing_interval VARCHAR(16) NOT NULL DEFAULT 'monthly'")
+                )
+            if "amount_paise" not in existing:
+                conn.execute(
+                    text("ALTER TABLE subscriptions ADD COLUMN amount_paise INTEGER NOT NULL DEFAULT 14900")
+                )
+    except Exception:
+        # Never block startup if permissions differ; Alembic migration handles formal upgrades.
+        pass
+
+
 def ensure_schema(target_engine: Engine | None = None) -> None:
     """Create missing tables once per process (safe for serverless cold starts)."""
     global _schema_initialized
     if target_engine is not None and target_engine is not engine:
         Base.metadata.create_all(bind=target_engine)
+        _ensure_subscription_columns(target_engine)
         return
     if _schema_initialized:
         return
@@ -67,6 +89,7 @@ def ensure_schema(target_engine: Engine | None = None) -> None:
         if _schema_initialized:
             return
         Base.metadata.create_all(bind=engine)
+        _ensure_subscription_columns(engine)
         _schema_initialized = True
 
 
