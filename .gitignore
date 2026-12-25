@@ -13,3 +13,6 @@
 # Node / Frontend
 **/node_modules/
 **/dist/
+.neon
+node_modules/
+.env.local
