@@ -306,7 +306,11 @@ export function MockInterviewPage() {
                         </div>
                       </div>
                       <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm dark:bg-slate-900 dark:text-slate-300">
-                        {activeSession.ai_mode === "claude" ? "Claude AI Graded" : "Repo-Grounded Rubric"}
+                        {activeSession.ai_mode === "gemini"
+                          ? "Gemini AI Graded"
+                          : activeSession.ai_mode === "claude"
+                            ? "Claude AI Graded"
+                            : "Repo-Grounded Rubric"}
                       </span>
                     </div>
                     <p className="mt-3 text-sm text-slate-700 dark:text-slate-300">{activeSession.summary_feedback}</p>

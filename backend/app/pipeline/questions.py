@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from anthropic import Anthropic
+from typing import Any
 
 from app.pipeline.parser import CodeChunk
 from app.pipeline.schemas import (
     DetectedFeatureSchema,
     GeneratedQuestionSchema,
     QuestionBatchSchema,
-    call_claude_json,
+    call_provider_json,
 )
 
 SYSTEM_PROMPT = """You are a senior engineering interviewer creating repository-specific questions.
@@ -30,7 +30,7 @@ Every question MUST be directly answerable from the provided code chunks and cit
 
 
 def generate_questions_for_feature(
-    client: Anthropic,
+    client: Any,
     model: str,
     feature: DetectedFeatureSchema,
     chunks: list[CodeChunk],
@@ -53,7 +53,7 @@ def generate_questions_for_feature(
         f"Generate 2 to 4 distinct questions across types (conceptual, trade-off, debugging, what-if).\n\n"
         f"Code:\n{code_context}"
     )
-    batch = call_claude_json(
+    batch = call_provider_json(
         client=client,
         model=model,
         system_prompt=SYSTEM_PROMPT,

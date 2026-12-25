@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from anthropic import Anthropic
 from sqlalchemy import select
 
 import app.database as db_module
@@ -59,8 +58,8 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
             source_url = repo.source_url
             title = repo.title
 
-        # Fallback mode when ANTHROPIC_API_KEY is missing or demo sample requested
-        if source_url == "demo:express-notes-api" or not settings.has_anthropic_key:
+        # Fallback mode when no AI key (Gemini or Anthropic) is set or demo sample requested
+        if source_url == "demo:express-notes-api" or not settings.has_ai_key:
             _update_repo_stage(repo_id, "cloning", "Cloning repository")
             _update_repo_stage(repo_id, "parsing", "Parsing functions and classes")
             _update_repo_stage(repo_id, "analysing", "Detecting features")
@@ -110,11 +109,19 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
                 db.add(RepoInsight(repo_id=repo_id, **static_data))
             db.commit()
 
-        client = Anthropic(api_key=settings.anthropic_api_key)
+        if settings.active_ai_provider == "gemini":
+            client = {"provider": "gemini", "api_key": settings.gemini_api_key.strip()}
+            primary_model = settings.gemini_model_primary
+            validator_model = settings.gemini_model_validator
+        else:
+            from anthropic import Anthropic
+            client = Anthropic(api_key=settings.anthropic_api_key.strip())
+            primary_model = settings.anthropic_model_primary
+            validator_model = settings.anthropic_model_validator
 
         # 3. Analyse summary, architecture & features
         _update_repo_stage(repo_id, "analysing", "Detecting features")
-        analysis = analyze_repository_with_claude(client, settings.anthropic_model_primary, parsed)
+        analysis = analyze_repository_with_claude(client, primary_model, parsed)
 
         with db_module.SessionLocal() as db:
             repo = db.scalar(select(Repo).where(Repo.id == repo_id))
@@ -145,13 +152,13 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
         _update_repo_stage(repo_id, "generating", "Generating questions and answers")
         all_generated_questions = []
         for feat in analysis.features:
-            qs = generate_questions_for_feature(client, settings.anthropic_model_primary, feat, parsed.chunks)
+            qs = generate_questions_for_feature(client, primary_model, feat, parsed.chunks)
             all_generated_questions.extend(qs)
 
         # 5. Validate questions using cheaper model
         _update_repo_stage(repo_id, "validating", "Validating questions")
         validated_questions = validate_questions_with_claude(
-            client, settings.anthropic_model_validator, all_generated_questions, parsed.chunks
+            client, validator_model, all_generated_questions, parsed.chunks
         )
 
         with db_module.SessionLocal() as db:
@@ -182,7 +189,7 @@ def run_analysis_pipeline(repo_id: str, zip_temp_path: str | None = None) -> Non
             try:
                 generated_ex = generate_exercise_for_feature(
                     client,
-                    settings.anthropic_model_primary,
+                    primary_model,
                     feat,
                     parsed.chunks,
                     preferred_language=preferred_lang,

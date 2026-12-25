@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from anthropic import Anthropic
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.models import Feature, Question, Repo, RepoInsight
-from app.pipeline.schemas import call_claude_json
+from app.pipeline.schemas import call_provider_json
 
 logger = logging.getLogger(__name__)
 
@@ -67,15 +66,26 @@ class _PlacementSchema(BaseModel):
     interview_checklist: list[dict] = Field(min_length=3, max_length=8)
 
 
-def _get_claude_client() -> tuple[Anthropic | None, str, str]:
+def _get_llm_client() -> tuple[Any | None, str, str, str]:
+    """Return (client_or_config, primary_model, validator_model, ai_mode_label)."""
     settings = get_settings()
-    if not settings.has_anthropic_key:
-        return None, settings.anthropic_model_primary, settings.anthropic_model_validator
-    return (
-        Anthropic(api_key=settings.anthropic_api_key.strip()),
-        settings.anthropic_model_primary,
-        settings.anthropic_model_validator,
-    )
+    provider = settings.active_ai_provider
+    if provider == "gemini":
+        return (
+            {"provider": "gemini", "api_key": settings.gemini_api_key.strip()},
+            settings.gemini_model_primary,
+            settings.gemini_model_validator,
+            "gemini",
+        )
+    if provider == "anthropic":
+        from anthropic import Anthropic
+        return (
+            Anthropic(api_key=settings.anthropic_api_key.strip()),
+            settings.anthropic_model_primary,
+            settings.anthropic_model_validator,
+            "claude",
+        )
+    return None, "", "", "static_grounded"
 
 
 def _compact_repo_context(repo: Repo, features: list[Feature], insight: RepoInsight | None) -> str:
@@ -105,11 +115,11 @@ def generate_mock_interview_questions(
     focus: str,
     count: int,
 ) -> tuple[list[dict], str]:
-    client, primary_model, _validator_model = _get_claude_client()
+    client, primary_model, _validator_model, ai_mode_label = _get_llm_client()
     if client:
         try:
             ctx = _compact_repo_context(repo, features, insight)
-            res = call_claude_json(
+            res = call_provider_json(
                 client=client,
                 model=primary_model,
                 system_prompt=(
@@ -124,9 +134,9 @@ def generate_mock_interview_questions(
                 schema=_InterviewPlanSchema,
                 max_tokens=2200,
             )
-            return [q.model_dump() for q in res.questions[:count]], "claude"
+            return [q.model_dump() for q in res.questions[:count]], ai_mode_label
         except Exception as exc:
-            logger.warning("Claude interview generation failed, falling back to repo-grounded generator: %s", exc)
+            logger.warning("%s interview generation failed, falling back to repo-grounded generator: %s", ai_mode_label, exc)
 
     # Repo-grounded deterministic fallback using real stored questions, features & architecture
     items: list[dict] = []
@@ -204,12 +214,12 @@ def evaluate_mock_answer(
     difficulty: str,
     is_follow_up: bool = False,
 ) -> tuple[dict, str]:
-    client, _primary_model, validator_model = _get_claude_client()
+    client, _primary_model, validator_model, ai_mode_label = _get_llm_client()
     if client:
         try:
-            res = call_claude_json(
+            res = call_provider_json(
                 client=client,
-                model=validator_model,  # cheaper/faster Haiku model for evaluation
+                model=validator_model,  # cheaper/faster model for evaluation
                 system_prompt=(
                     "You are an expert technical interviewer grading a candidate's repository-specific answer. "
                     "Return ONLY valid JSON: {\"score\": 0-100, \"rubric\": {\"technical_accuracy\": 0-100, "
@@ -230,9 +240,9 @@ def evaluate_mock_answer(
             data = res.model_dump()
             if is_follow_up:
                 data["follow_up_question"] = None
-            return data, "claude"
+            return data, ai_mode_label
         except Exception as exc:
-            logger.warning("Claude answer eval failed, using grounded rubric evaluator: %s", exc)
+            logger.warning("%s answer eval failed, using grounded rubric evaluator: %s", ai_mode_label, exc)
 
     # Honest lexical & concept-coverage rubric fallback (not random!)
     stop = {"the", "and", "for", "that", "this", "with", "from", "have", "your", "into", "would", "could", "should", "when", "what", "which", "about", "there", "their", "them"}
@@ -349,7 +359,7 @@ def analyze_debug_issue(
     insight: RepoInsight | None,
     deep_mode: bool = True,
 ) -> tuple[dict, str]:
-    client, primary_model, validator_model = _get_claude_client()
+    client, primary_model, validator_model, ai_mode_label = _get_llm_client()
     if client:
         try:
             repo_ctx = ""
@@ -358,7 +368,7 @@ def analyze_debug_issue(
                 if insight and insight.source_digest:
                     repo_ctx += f"\n{insight.source_digest[:800]}"
             model = primary_model if deep_mode else validator_model
-            res = call_claude_json(
+            res = call_provider_json(
                 client=client,
                 model=model,
                 system_prompt=(
@@ -376,9 +386,9 @@ def analyze_debug_issue(
                 schema=_DebugAnalysisSchema,
                 max_tokens=1800 if deep_mode else 900,
             )
-            return res.model_dump(), "claude"
+            return res.model_dump(), ai_mode_label
         except Exception as exc:
-            logger.warning("Claude debug analysis failed, using diagnostic fallback: %s", exc)
+            logger.warning("%s debug analysis failed, using diagnostic fallback: %s", ai_mode_label, exc)
 
     # Pattern-grounded diagnostic fallback
     for regex, severity, root_cause, explanation, fix_hint, tips in _DEBUG_PATTERNS:
@@ -434,11 +444,11 @@ def generate_learning_roadmap(
     target_days: int,
     experience_level: str,
 ) -> tuple[dict, str]:
-    client, primary_model, _ = _get_claude_client()
+    client, primary_model, _, ai_mode_label = _get_llm_client()
     if client:
         try:
             ctx = _compact_repo_context(repo, features, insight)
-            res = call_claude_json(
+            res = call_provider_json(
                 client=client,
                 model=primary_model,
                 system_prompt=(
@@ -465,9 +475,9 @@ def generate_learning_roadmap(
                     ):
                         t["linked_exercise_id"] = exercises_by_feature[feat.id]
                         break
-            return data, "claude"
+            return data, ai_mode_label
         except Exception as exc:
-            logger.warning("Claude roadmap generation failed, using grounded plan: %s", exc)
+            logger.warning("%s roadmap generation failed, using grounded plan: %s", ai_mode_label, exc)
 
     tasks: list[dict] = []
     # Day 1: Architecture orientation
@@ -567,11 +577,11 @@ def generate_placement_plan(
     target_role: str,
     weak_areas: list[str],
 ) -> tuple[dict, str]:
-    client, primary_model, _ = _get_claude_client()
+    client, primary_model, _, ai_mode_label = _get_llm_client()
     if client:
         try:
             ctx = _compact_repo_context(repo, features, insight)
-            res = call_claude_json(
+            res = call_provider_json(
                 client=client,
                 model=primary_model,
                 system_prompt=(
@@ -588,9 +598,9 @@ def generate_placement_plan(
                 schema=_PlacementSchema,
                 max_tokens=2200,
             )
-            return res.model_dump(), "claude"
+            return res.model_dump(), ai_mode_label
         except Exception as exc:
-            logger.warning("Claude placement generation failed, using repo-grounded plan: %s", exc)
+            logger.warning("%s placement generation failed, using repo-grounded plan: %s", ai_mode_label, exc)
 
     stack = ", ".join(repo.languages or ["modern web technologies"])
     feat_titles = [f.title for f in features[:4]] or ["core application modules"]

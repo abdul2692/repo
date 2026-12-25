@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from anthropic import Anthropic
+from typing import Any
 
 from app.pipeline.parser import CodeChunk, ParsedRepository
-from app.pipeline.schemas import RepoAnalysisSchema, call_claude_json
+from app.pipeline.schemas import RepoAnalysisSchema, call_provider_json
 
 SYSTEM_PROMPT = """You are a senior software architect analyzing a code repository for students.
 Return ONLY valid JSON matching this schema:
@@ -39,12 +39,12 @@ def format_chunks_context(parsed: ParsedRepository, max_chunks: int = 45) -> str
 
 
 def analyze_repository_with_claude(
-    client: Anthropic,
+    client: Any,
     model: str,
     parsed: ParsedRepository,
 ) -> RepoAnalysisSchema:
     context = format_chunks_context(parsed)
-    return call_claude_json(
+    return call_provider_json(
         client=client,
         model=model,
         system_prompt=SYSTEM_PROMPT,

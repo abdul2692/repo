@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     anthropic_model_primary: str = "claude-sonnet-4-20250514"
     anthropic_model_validator: str = "claude-3-5-haiku-latest"
 
+    gemini_api_key: str = ""
+    gemini_model_primary: str = "gemini-2.5-flash"
+    gemini_model_validator: str = "gemini-2.5-flash"
+    ai_provider: str = "auto"
+
     runner: str = "subprocess"
     runner_timeout_seconds: int = 10
     runner_docker_image: str = "repolearn-sandbox:latest"
@@ -63,6 +68,10 @@ class Settings(BaseSettings):
                 self.database_url = "sqlite:////tmp/repolearn.db"
             else:
                 self.database_url = "sqlite:///./repolearn.db"
+        if not self.gemini_api_key:
+            google_key = os.environ.get("GOOGLE_API_KEY", "").strip()
+            if google_key:
+                self.gemini_api_key = google_key
         return self
 
     @staticmethod
@@ -126,6 +135,27 @@ class Settings(BaseSettings):
     @property
     def has_anthropic_key(self) -> bool:
         return bool(self.anthropic_api_key and self.anthropic_api_key.strip())
+
+    @property
+    def has_gemini_key(self) -> bool:
+        return bool(self.gemini_api_key and self.gemini_api_key.strip())
+
+    @property
+    def has_ai_key(self) -> bool:
+        return self.has_gemini_key or self.has_anthropic_key
+
+    @property
+    def active_ai_provider(self) -> str:
+        pref = self.ai_provider.strip().lower()
+        if pref == "gemini" and self.has_gemini_key:
+            return "gemini"
+        if pref == "anthropic" and self.has_anthropic_key:
+            return "anthropic"
+        if self.has_gemini_key:
+            return "gemini"
+        if self.has_anthropic_key:
+            return "anthropic"
+        return "none"
 
     @property
     def has_razorpay_keys(self) -> bool:

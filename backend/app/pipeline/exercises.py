@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from anthropic import Anthropic
+from typing import Any
 
 from app.pipeline.parser import CodeChunk
 from app.pipeline.schemas import (
     DetectedFeatureSchema,
     GeneratedExerciseSchema,
-    call_claude_json,
+    call_provider_json,
 )
 
 SYSTEM_PROMPT = """You create interactive coding exercises where a student rebuilds a repository feature step by step.
@@ -39,7 +39,7 @@ Requirements:
 
 
 def generate_exercise_for_feature(
-    client: Anthropic,
+    client: Any,
     model: str,
     feature: DetectedFeatureSchema,
     chunks: list[CodeChunk],
@@ -63,7 +63,7 @@ def generate_exercise_for_feature(
         f"Preferred language: {preferred_language}\n\n"
         f"Reference code from repo:\n{code_context}"
     )
-    return call_claude_json(
+    return call_provider_json(
         client=client,
         model=model,
         system_prompt=SYSTEM_PROMPT,

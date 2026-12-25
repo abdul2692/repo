@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from anthropic import Anthropic
+from typing import Any
 
 from app.pipeline.parser import CodeChunk
 from app.pipeline.schemas import (
     GeneratedQuestionSchema,
     QuestionValidationBatchSchema,
-    call_claude_json,
+    call_provider_json,
 )
 
 SYSTEM_PROMPT = """You are a strict technical quality reviewer validating interview questions.
@@ -31,7 +31,7 @@ Scores below 0.60 must have approved=false."""
 
 
 def validate_questions_with_claude(
-    client: Anthropic,
+    client: Any,
     validator_model: str,
     questions: list[GeneratedQuestionSchema],
     chunks: list[CodeChunk],
@@ -54,7 +54,7 @@ def validate_questions_with_claude(
             f"Q: {q.question}\nA: {q.answer}\nCode:\n{snippet}"
         )
 
-    batch = call_claude_json(
+    batch = call_provider_json(
         client=client,
         model=validator_model,
         system_prompt=SYSTEM_PROMPT,

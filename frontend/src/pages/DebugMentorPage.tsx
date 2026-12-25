@@ -236,7 +236,11 @@ export function DebugMentorPage() {
                   {active.severity} severity
                 </span>
                 <span className="text-xs font-medium text-slate-500">
-                  {active.ai_mode === "claude" ? "Claude AI Mentor" : "Diagnostic Engine"} · {active.language}
+                  {active.ai_mode === "gemini"
+                    ? "Gemini AI Mentor"
+                    : active.ai_mode === "claude"
+                      ? "Claude AI Mentor"
+                      : "Diagnostic Engine"} · {active.language}
                 </span>
               </div>
 

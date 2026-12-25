@@ -49,6 +49,7 @@ def create_app() -> FastAPI:
             "database": settings.database_backend,
             "database_source": settings.database_env_source,
             "database_connected": db_ok,
+            "ai_provider": settings.active_ai_provider,
         }
 
     return app

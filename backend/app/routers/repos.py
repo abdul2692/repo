@@ -111,7 +111,7 @@ async def create_repo(
     db.commit()
     db.refresh(repo)
 
-    if os.environ.get("VERCEL") and (source_url == "demo:express-notes-api" or not settings.has_anthropic_key):
+    if os.environ.get("VERCEL") and (source_url == "demo:express-notes-api" or not settings.has_ai_key):
         run_analysis_pipeline(repo.id, zip_temp_path)
         db.refresh(repo)
     else:

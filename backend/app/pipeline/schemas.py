@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
+import httpx
 from anthropic import Anthropic
 from pydantic import BaseModel, Field, ValidationError
 
@@ -128,3 +129,99 @@ def call_claude_json(
                 )
 
     raise ValueError(f"Claude failed to return valid {schema.__name__} JSON after retry: {last_error}")
+
+
+def call_gemini_json(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    schema: type[T],
+    max_tokens: int = 4096,
+    timeout_seconds: float = 45.0,
+) -> T:
+    """
+    Call Google Gemini Generative Language REST API with structured JSON output.
+    Uses x-goog-api-key header (never query string) and retries once on schema error.
+    """
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key.strip(),
+    }
+    contents: list[dict[str, Any]] = [
+        {"role": "user", "parts": [{"text": user_prompt}]},
+    ]
+    last_error: Exception | None = None
+
+    with httpx.Client(timeout=timeout_seconds) as http:
+        for attempt in range(2):
+            body: dict[str, Any] = {
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "maxOutputTokens": max_tokens,
+                    "temperature": 0.2,
+                },
+            }
+            resp = http.post(endpoint, headers=headers, json=body)
+            if resp.status_code >= 400:
+                raise ValueError(f"Gemini API error ({resp.status_code}): {resp.text[:400]}")
+            payload = resp.json()
+            candidates = payload.get("candidates") or []
+            parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+            raw_text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
+            try:
+                return parse_and_validate_json(raw_text, schema)
+            except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+                last_error = exc
+                if attempt == 0:
+                    contents.append({"role": "model", "parts": [{"text": raw_text}]})
+                    contents.append(
+                        {
+                            "role": "user",
+                            "parts": [
+                                {
+                                    "text": (
+                                        "Your previous output was not valid JSON matching the required schema. "
+                                        f"Validation error: {exc}\n"
+                                        "Respond with ONLY a valid JSON object matching the schema, with no prose or markdown."
+                                    )
+                                }
+                            ],
+                        }
+                    )
+
+    raise ValueError(f"Gemini failed to return valid {schema.__name__} JSON after retry: {last_error}")
+
+
+def call_provider_json(
+    client: Any,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    schema: type[T],
+    max_tokens: int = 4096,
+) -> T:
+    """
+    Dispatch JSON-validated generation to either Gemini (dict client config)
+    or Anthropic Claude (Anthropic SDK client).
+    """
+    if isinstance(client, dict) and client.get("provider") == "gemini":
+        return call_gemini_json(
+            api_key=str(client["api_key"]),
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema=schema,
+            max_tokens=max_tokens,
+        )
+    return call_claude_json(
+        client=client,
+        model=model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        schema=schema,
+        max_tokens=max_tokens,
+    )
