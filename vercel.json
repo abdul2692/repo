@@ -17,6 +17,10 @@
       "destination": { "service": "backend" }
     },
     {
+      "source": "/((?!api(?:/|$)|assets(?:/|$)|_vercel(?:/|$)|.*\\..*).*)",
+      "destination": { "service": "frontend", "path": "/index.html" }
+    },
+    {
       "source": "/(.*)",
       "destination": { "service": "frontend" }
     }
