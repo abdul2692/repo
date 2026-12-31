@@ -69,7 +69,10 @@ class Settings(BaseSettings):
             else:
                 self.database_url = "sqlite:///./repolearn.db"
         if not self.gemini_api_key:
-            google_key = os.environ.get("GOOGLE_API_KEY", "").strip()
+            google_key = (
+                os.environ.get("GOOGLE_API_KEY", "").strip()
+                or os.environ.get("gemini", "").strip()
+            )
             if google_key:
                 self.gemini_api_key = google_key
         return self
